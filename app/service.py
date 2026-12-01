@@ -325,6 +325,7 @@ def reset_database() -> Dict[str, Any]:
 
     with txn() as conn:
         for table in (
+            "receipts", "votes", "tally_results", "ballot_voters", "ballots",
             "recusals", "reassignment_jobs", "assignments", "order_numbers",
             "forbidden_pairs", "reviewers", "manuscripts", "batches",
         ):

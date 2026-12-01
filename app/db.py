@@ -95,6 +95,63 @@ CREATE TABLE IF NOT EXISTS reassignment_jobs (
     created_at  TEXT NOT NULL,
     finished_at TEXT
 );
+
+-- ---------------------------------------------------------------- ballots
+-- 终审不记名表决：每稿一场，主持人从本批评阅人中选定投票人并发投票码。
+
+CREATE TABLE IF NOT EXISTS ballots (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    manuscript_id TEXT NOT NULL UNIQUE REFERENCES manuscripts(id),
+    -- open = 收票中（可投可改） | tallied = 已开票（停收票）
+    status        TEXT NOT NULL DEFAULT 'open',
+    created_at    TEXT NOT NULL,
+    tallied_at    TEXT
+);
+
+-- 投票人名单：评阅人 <-> 投票码。只记录"谁领了码"，永不含选项。
+CREATE TABLE IF NOT EXISTS ballot_voters (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ballot_id   INTEGER NOT NULL REFERENCES ballots(id),
+    reviewer_id TEXT NOT NULL,
+    code        TEXT NOT NULL UNIQUE,
+    created_at  TEXT NOT NULL,
+    UNIQUE (ballot_id, reviewer_id)
+);
+
+-- 当前有效票（改投即覆盖，每 voter 一行）。开票时整表删除，
+-- 因此开票后库中不再存在 投票人/投票码 -> 选项 的任何记录。
+CREATE TABLE IF NOT EXISTS votes (
+    ballot_id  INTEGER NOT NULL REFERENCES ballots(id),
+    voter_id   INTEGER NOT NULL REFERENCES ballot_voters(id),
+    choice     TEXT NOT NULL CHECK (choice IN ('agree', 'disagree')),
+    receipt    TEXT NOT NULL UNIQUE,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (ballot_id, voter_id)
+);
+
+-- 回执台账：每次投票（含改投）发一张。开票时统一结算 counted 并
+-- 清空 voter_id / choice，之后凭回执只能查"是否计入"。
+CREATE TABLE IF NOT EXISTS receipts (
+    receipt    TEXT PRIMARY KEY,
+    ballot_id  INTEGER NOT NULL REFERENCES ballots(id),
+    voter_id   INTEGER,           -- 开票时清空
+    choice     TEXT,              -- 开票时清空
+    -- NULL = 未开票；1 = 已计入；0 = 未计入（被替换的票、回避者的票）
+    counted    INTEGER,
+    created_at TEXT NOT NULL
+);
+
+-- 开票结果：与"清票"在同一事务内落库，重试开票直接回读此行。
+CREATE TABLE IF NOT EXISTS tally_results (
+    ballot_id     INTEGER PRIMARY KEY REFERENCES ballots(id),
+    manuscript_id TEXT NOT NULL,
+    agree         INTEGER NOT NULL,
+    disagree      INTEGER NOT NULL,
+    eligible      INTEGER NOT NULL,  -- 开票落库时的未回避人数
+    counted       INTEGER NOT NULL,  -- 实际计入的票数
+    conclusion    TEXT NOT NULL,     -- recommend_accept | recommend_reject
+    tallied_at    TEXT NOT NULL
+);
 """
 
 # Column added after the first schema cut; applied on startup when missing.

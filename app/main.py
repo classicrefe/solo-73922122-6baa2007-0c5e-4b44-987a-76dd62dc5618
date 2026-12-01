@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import os
 from contextlib import asynccontextmanager
+from typing import List, Literal
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from . import service
+from . import ballots, service
 from .db import init_db
 from .seed import seed
 
@@ -55,6 +56,16 @@ class DispatchIn(BaseModel):
 class QuotaIn(BaseModel):
     reviewer_id: str
     quota: int = Field(..., ge=0)
+
+
+class BallotCreateIn(BaseModel):
+    manuscript_id: str = Field(..., examples=["M3"])
+    reviewer_ids: List[str] = Field(..., min_length=1, examples=[["R1", "R2", "R3", "R4"]])
+
+
+class VoteIn(BaseModel):
+    code: str = Field(..., examples=["VC-1A2B3C4D"])
+    choice: Literal["agree", "disagree"]
 
 
 def _raise(exc: Exception) -> None:
@@ -131,6 +142,62 @@ def put_quota(body: QuotaIn) -> dict:
     try:
         return service.update_reviewer_quota(body.reviewer_id, body.quota)
     except (LookupError, ValueError) as exc:
+        _raise(exc)
+
+
+# ------------------------------------------------------------ 终审不记名表决
+
+@app.post("/api/ballots", tags=["ballot"], status_code=201,
+          summary="开立表决：按稿号选定投票人并发放投票码")
+def create_ballot(body: BallotCreateIn) -> dict:
+    try:
+        return ballots.create_ballot(body.manuscript_id, body.reviewer_ids)
+    except (LookupError, ValueError) as exc:
+        _raise(exc)
+
+
+@app.post("/api/ballots/{manuscript_id}/votes", tags=["ballot"],
+          summary="凭投票码投同意/反对；开票前可改投，每次都发新回执")
+def cast_vote(manuscript_id: str, body: VoteIn) -> dict:
+    try:
+        return ballots.cast_vote(manuscript_id, body.code, body.choice)
+    except (LookupError, ValueError) as exc:
+        _raise(exc)
+
+
+@app.get("/api/ballots/{manuscript_id}/progress", tags=["ballot"],
+         summary="收票进度（只报有效已投人数与未回避人数）")
+def ballot_progress(manuscript_id: str) -> dict:
+    try:
+        return ballots.progress(manuscript_id)
+    except LookupError as exc:
+        _raise(exc)
+
+
+@app.post("/api/ballots/{manuscript_id}/tally", tags=["ballot"],
+          summary="开票：剔除回避者及其票，公布票数与结论（幂等，失败保留原票）")
+def tally_ballot(manuscript_id: str) -> dict:
+    try:
+        return ballots.tally(manuscript_id)
+    except LookupError as exc:
+        _raise(exc)
+
+
+@app.get("/api/ballots/{manuscript_id}", tags=["ballot"],
+         summary="查看表决状态 / 开票结果")
+def get_ballot(manuscript_id: str) -> dict:
+    try:
+        return ballots.get_ballot(manuscript_id)
+    except LookupError as exc:
+        _raise(exc)
+
+
+@app.get("/api/ballots/{manuscript_id}/receipts/{receipt}", tags=["ballot"],
+         summary="凭回执核对：只查该票是否计入")
+def verify_receipt(manuscript_id: str, receipt: str) -> dict:
+    try:
+        return ballots.verify_receipt(manuscript_id, receipt)
+    except LookupError as exc:
         _raise(exc)
 
 
